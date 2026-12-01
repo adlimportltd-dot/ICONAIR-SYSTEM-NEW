@@ -43,11 +43,24 @@ const startOfMonth = (date) => new Date(date.getFullYear(), date.getMonth(), 1);
 function monthsAgo(n) {
   const d = new Date();
   d.setDate(1);
+  d.setHours(0, 0, 0, 0);
   d.setMonth(d.getMonth() - n);
   return d;
 }
 
 const sumLiters = (rows = []) => rows.reduce((sum, r) => sum + Number(r.liters_added ?? 0), 0);
+
+/** שולף את כל השורות בדפים של 1000 — Supabase מחזיר לכל היותר 1000 שורות בבקשה אחת */
+async function fetchAll(build) {
+  const PAGE = 1000;
+  let all = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = await build().order('id').range(from, from + PAGE - 1).then(unwrap);
+    all = all.concat(rows || []);
+    if (!rows || rows.length < PAGE) break;
+  }
+  return all;
+}
 
 /* =====================================================================
    דשבורד — בלי views: כמה שאילתות קלות במקביל + חישוב בצד הלקוח.
@@ -84,13 +97,12 @@ export async function getDashboardKpis() {
       .order('closed_at', { ascending: false })
       .limit(200)
       .then(unwrap),
-    supabase.from('oil_tracking').select('liters_added').gte('recorded_at', monthStart.toISOString()).then(unwrap),
-    supabase
+    fetchAll(() => supabase.from('oil_tracking').select('liters_added').gte('recorded_at', monthStart.toISOString())),
+    fetchAll(() => supabase
       .from('oil_tracking')
       .select('liters_added')
       .gte('recorded_at', prevMonthStart.toISOString())
-      .lt('recorded_at', monthStart.toISOString())
-      .then(unwrap),
+      .lt('recorded_at', monthStart.toISOString())),
   ]);
 
   const avgCloseHours = resolvedCalls.length
@@ -137,11 +149,10 @@ export async function getFleetByModel() {
  */
 export async function getOilMonthly({ months = 6 } = {}) {
   const start = monthsAgo(months - 1);
-  const rows = await supabase
+  const rows = await fetchAll(() => supabase
     .from('oil_tracking')
     .select('liters_added, recorded_at')
-    .gte('recorded_at', start.toISOString())
-    .then(unwrap);
+    .gte('recorded_at', start.toISOString()));
 
   const buckets = new Map();
   for (let i = 0; i < months; i += 1) {
@@ -1624,7 +1635,7 @@ export function listServiceCalls({ status = 'open_all', search = '' } = {}) {
       *,
       customer:customers(id, name, city, address),
       device:devices(id, serial, model, scent_name, location_note, site:customer_sites(id, label, city)),
-      install_site:customer_sites(id, label, city),
+      install_site:customer_sites!service_calls_install_site_id_fkey(id, label, city),
       assignee:profiles(id, full_name)
     `)
     .order('opened_at', { ascending: false })
@@ -1794,11 +1805,10 @@ export async function getRouteConsumptionReport({ routeName, months = 1 } = {}) 
   const start = monthsAgo(months - 1);
 
   const [rows, cityRoutes] = await Promise.all([
-    supabase
+    fetchAll(() => supabase
       .from('oil_tracking')
       .select('scent_name, liters_added, recorded_at, device:devices!inner(city, site:customer_sites(city), customer:customers!inner(route_name))')
-      .gte('recorded_at', start.toISOString())
-      .then(unwrap),
+      .gte('recorded_at', start.toISOString())),
     loadCityRoutesMap(),
   ]);
 
